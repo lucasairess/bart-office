@@ -1,9 +1,8 @@
 # dados pessoais e de execução
-memoria/
-!modelos/memoria/
+/memoria/
 estado/
 dados/
-PROGRESSO.md
+/PROGRESSO.md
 *.log
 *.sqlite*
 *.db
