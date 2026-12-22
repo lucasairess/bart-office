@@ -1,0 +1,23 @@
+# dados pessoais e de execução
+memoria/
+!modelos/memoria/
+estado/
+dados/
+PROGRESSO.md
+*.log
+*.sqlite*
+*.db
+
+# chaves
+.env
+.env.*
+*.key
+*.pem
+*.chave
+*.chaves
+
+# ferramentas
+__pycache__/
+node_modules/
+modelos-de-voz/
+*.onnx

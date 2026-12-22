@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Escritório dos agentes</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #14110f; }
+  canvas { width: min(100vw, 1200px); height: auto; }
+</style>
+<canvas id="c" width="1200" height="700" role="img" aria-label="Escritório dos agentes"></canvas>
+<script>
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+let COLUNAS = 3; // cresce com a equipe
+const LARGURA = 400, ALTURA = 280, CORREDOR = 140;
+const gente = {};
+let equipe = [], ligado = true;
+
+// posição de cada sala: metade em cima do corredor, metade embaixo
+function sala(i) {
+  const baixo = Math.floor(i / COLUNAS) % 2;
+  return { x: (i % COLUNAS) * LARGURA, y: baixo ? ALTURA + CORREDOR : 0, baixo };
+}
+const mesa = s => ({ x: s.x + 200, y: s.y + 165 }); // o agente fica atrás dela
+const porta = s => ({ x: s.x + 200, y: s.baixo ? s.y : s.y + ALTURA });
+const corredor = s => ({ x: s.x + 200, y: ALTURA + CORREDOR / 2 + 25 });
+const passeio = s => ({ x: s.x + 70 + Math.random() * 260, y: s.y + 215 + Math.random() * 40 });
+
+// contorna a mesa quando o caminho passa de trás para a frente dela, ou o contrário
+function caminho(p, s, pontos) {
+  const atras = q => q.y < s.y + 195, cima = { x: s.x + 290, y: s.y + 165 }, frente = { x: s.x + 290, y: s.y + 215 };
+  const rota = [];
+  let antes = p;
+  for (const q of pontos) {
+    if (atras(antes) !== atras(q)) rota.push(...(atras(antes) ? [cima, frente] : [frente, cima]));
+    rota.push(antes = q);
+  }
+  return rota;
+}
+
+async function atualizar() {
+  try {
+    equipe = await (await fetch('/estado')).json();
+    ligado = true;
+    COLUNAS = Math.max(3, Math.ceil(equipe.length / 2));
+    if (cv.width !== COLUNAS * LARGURA) cv.width = COLUNAS * LARGURA;
+  } catch { ligado = false; }
+  equipe.forEach((a, i) => {
+    const s = sala(i), p = gente[a.id] ??= { ...mesa(s), rota: [], status: '', parado: 0 };
+    if (p.status === a.status) return;
+    p.status = a.status;
+    const fora = s.baixo ? p.y < s.y : p.y > s.y + ALTURA; // está no corredor
+    const destino = a.status === 'espera' ? corredor(s) : a.status === 'trabalhando' ? mesa(s) : passeio(s);
+    if (a.status === 'espera') p.rota = fora ? [destino] : [...caminho(p, s, [porta(s)]), destino];
+    else p.rota = fora ? [porta(s), ...caminho(porta(s), s, [destino])] : caminho(p, s, [destino]);
+  });
+}
+
+function andar(p, s, dt) {
+  const alvo = p.rota[0];
+  if (!alvo) {
+    p.parado += dt;
+    if (p.status === 'livre' && p.parado > 4) { p.parado = 0; p.rota = caminho(p, s, [passeio(s)]); }
+    return;
+  }
+  const dx = alvo.x - p.x, dy = alvo.y - p.y, d = Math.hypot(dx, dy), passo = 90 * dt;
+  if (d <= passo) { p.x = alvo.x; p.y = alvo.y; p.rota.shift(); }
+  else { p.x += dx / d * passo; p.y += dy / d * passo; }
+}
+
+function balao(texto, x, y) {
+  g.font = '15px system-ui';
+  let t = texto;
+  while (g.measureText(t).width > 300) t = t.slice(0, -2);
+  if (t !== texto) t += '…';
+  const w = g.measureText(t).width + 24, bx = Math.max(6, Math.min(cv.width - w - 6, x - w / 2));
+  g.fillStyle = '#fbf3df'; g.beginPath(); g.roundRect(bx, y - 30, w, 30, 8); g.fill();
+  g.fillStyle = '#241a12'; g.textAlign = 'left'; g.fillText(t, bx + 12, y - 10);
+}
+
+let antes = performance.now();
+function desenhar(agora) {
+  const dt = Math.min(.25, (agora - antes) / 1000); antes = agora;
+  g.fillStyle = '#3a2a20'; g.fillRect(0, 0, cv.width, cv.height);
+  g.fillStyle = '#7a2f2f'; g.fillRect(0, ALTURA + 45, cv.width, 50);
+  equipe.forEach((a, i) => {
+    const s = sala(i);
+    g.fillStyle = '#6b4a32'; g.fillRect(s.x + 8, s.y + 8, LARGURA - 16, ALTURA - 16);
+    g.fillStyle = a.cor + '55'; g.fillRect(s.x + 8, s.y + 8, LARGURA - 16, 60);
+    g.fillStyle = '#3a2a20'; g.fillRect(s.x + 165, s.baixo ? s.y : s.y + ALTURA - 8, 70, 8);
+    g.fillStyle = '#f5ead2'; g.font = 'bold 18px system-ui'; g.textAlign = 'center'; g.fillText(a.sala, s.x + 200, s.y + 45);
+  });
+  // de cima para baixo: quem está atrás da mesa fica coberto por ela
+  const ordem = equipe.map((a, i) => ({ a, s: sala(i), p: gente[a.id] }));
+  for (const { p, s } of ordem) andar(p, s, dt);
+  const cena = [...ordem.map(o => ({ ...o, y: o.p.y })), ...ordem.map(({ s }) => ({ s, y: s.y + 195 }))].sort((q, w) => q.y - w.y);
+  for (const { a, s, p } of cena) {
+    if (!a) {
+      g.fillStyle = '#8a5a34'; g.fillRect(s.x + 140, s.y + 145, 120, 14);
+      g.fillStyle = '#2b1c12'; g.fillRect(s.x + 140, s.y + 159, 120, 36);
+      continue;
+    }
+    const pulo = p.rota.length ? Math.abs(Math.sin(agora / 90)) * 4 : a.status === 'trabalhando' ? Math.sin(agora / 120) * 1.5 : 0;
+    g.fillStyle = '#0006'; g.beginPath(); g.ellipse(p.x, p.y, 16, 5, 0, 0, 7); g.fill();
+    g.fillStyle = a.cor; g.beginPath(); g.roundRect(p.x - 14, p.y - 38 - pulo, 28, 36, 8); g.fill();
+    g.fillStyle = '#f2c9a0'; g.beginPath(); g.arc(p.x, p.y - 50 - pulo, 14, 0, 7); g.fill();
+  }
+  for (const { a, p } of ordem) { // nomes e balões por último, para nada cobrir o texto
+    g.fillStyle = '#fff'; g.font = '14px system-ui'; g.textAlign = 'center'; g.fillText(a.nome, p.x, p.y + 20);
+    if (a.status === 'espera') balao('❗ ' + (a.faz || 'Preciso de você'), p.x, p.y - 70);
+    else if (a.status === 'trabalhando') balao(a.faz || 'Trabalhando', p.x, p.y - 70);
+  }
+  if (ligado && !equipe.length) balao('Equipe vazia. Preencha o equipe.json', cv.width / 2, 365);
+  if (!ligado) balao('Servidor desligado', cv.width / 2, 365);
+  requestAnimationFrame(desenhar);
+}
+atualizar(); setInterval(atualizar, 2000); requestAnimationFrame(desenhar);
+</script>
+</html>
